@@ -51,7 +51,9 @@ import {
   type ProtectedOrderRepository,
   type ProtectedOrder,
   type ProtectEvent,
+  type LinkProtection,
 } from "@checkout/core";
+import type { ProtectConfigView } from "./protect-config";
 import {
   AnchorCapabilityError,
   AnchorConfigError,
@@ -515,6 +517,8 @@ export class LinkService {
     private readonly deps: {
       /** Orders per link, so money the contract still holds is not expired (1.27). */
       protectedOrders?: ProtectedOrderRepository;
+      /** Set when protected payments are on; returns the contract's bounds (4.87). */
+      protectConfig?: { get(): Promise<ProtectConfigView | null> };
       links: LinkRepository;
       sellers: SellerRepository;
       webhooks: WebhookRepository;
@@ -653,6 +657,24 @@ export class LinkService {
     }
   }
 
+  /** Refuses what quay-protect would refuse, before a link exists (4.74). Never falls back to an ordinary link. */
+  private async assertProtectable(protection: LinkProtection, amount: string, asset: AssetRef): Promise<void> {
+    if (!this.deps.protectConfig) throw new HttpError(501, "protected_payments_disabled");
+    if (!assetEquals(asset, resolveAsset("USDC", this.deps.stellar))) {
+      throw new HttpError(422, "protection_requires_usdc");
+    }
+    const config = await this.deps.protectConfig.get();
+    if (!config) throw new HttpError(503, "protection_unavailable");
+    if (toStroops(amount) > toStroops(config.cap)) throw new HttpError(422, "amount_above_cap", { cap: config.cap });
+    const outside = (value: number, range: { min: number; max: number }) => value < range.min || value > range.max;
+    if (outside(protection.acceptSecs, config.acceptSecs)) {
+      throw new HttpError(422, "accept_window_out_of_bounds", config.acceptSecs);
+    }
+    if (outside(protection.releaseSecs, config.releaseSecs)) {
+      throw new HttpError(422, "release_window_out_of_bounds", config.releaseSecs);
+    }
+  }
+
   async createLink(sellerId: string, body: CreateLinkBody, opts: ServiceCallOptions = {}): Promise<LinkWithRequest> {
     const log = opts.logger ?? this.deps.logger!;
     const seller = await this.deps.sellers.findById(sellerId);
@@ -664,6 +686,7 @@ export class LinkService {
 
     // Universal receive-preflight (issue #9): every link, not just muxed ones.
     // Runs first, verifies headroom for the link amount, and carries the richer 422 payload.
+    if (body.protection) await this.assertProtectable(body.protection, body.amount, asset);
     await this.receivePreflight(seller.wallet, asset, body.amount);
 
     let muxedId: string | null = null;
@@ -682,6 +705,7 @@ export class LinkService {
       asset,
       expiresAt,
       isDemo: body.isDemo ?? false,
+      protection: body.protection ?? null,
     });
     metrics.linkStatusTransitionsTotal.inc({ to: link.status });
     await this.deps.sellers.touchLastActive?.(seller.id);
@@ -2685,6 +2709,12 @@ export class LinkService {
       (row) => row.txHash === paymentId.txHash && row.operationId === paymentId.operationId,
     );
     if (!payment) throw new HttpError(404, "not_found");
+    // While the contract holds the money the seller does not have it: refunds go through the contract.
+    if (link.protection && this.deps.protectedOrders) {
+      if (hasOpenProtectedOrder(await this.deps.protectedOrders.listByLink(link.id))) {
+        throw new HttpError(409, "refund_through_contract");
+      }
+    }
 
     const memo = refundMemo(input, link.reference);
 

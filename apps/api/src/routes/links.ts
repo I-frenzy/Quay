@@ -19,6 +19,7 @@ import { buildAuthMiddleware, requireScope, type AuthVariables } from "../middle
 import { idempotency } from "../middleware/idempotency";
 import { getLogger } from "../request-context";
 import { env } from "../env";
+import { toProtectionView } from "./protection-view";
 import { refundsGate } from "../middleware/refunds-gate";
 import { protectionWarningsFor } from "../services/protected-deadline-warning";
 
@@ -109,6 +110,27 @@ export function linkRoutes(c: Container, strictRateLimit: MiddlewareHandler): Ho
   // are enabled, so the payments list can hide Refund once nothing is left
   // (issue 5.44) without a request per row.
   // Held orders per link, for the seller only (4.92).
+  // The `protection` object (4.75), the same on the public link, the list and the detail.
+  async function withProtection<L extends PaymentLink>(links: L[], audience: "public" | "seller") {
+    const contractId = env.protectContractId;
+    const on = env.protectedPaymentsEnabled && contractId && c.protectedOrders;
+    const wanted = on ? links.filter((l) => l.protection).map((l) => l.id) : [];
+    if (!wanted.length) return links.map((l) => ({ ...l, protection: null }));
+    const [orders, view] = await Promise.all([
+      c.protectedOrders!.listByLinks(wanted),
+      c.protectConfig?.get() ?? null,
+    ]);
+    return links.map((link) => ({
+      ...link,
+      protection: toProtectionView(
+        link,
+        orders.filter((o) => o.linkId === link.id),
+        { contractId: contractId!, view },
+        audience,
+      ),
+    }));
+  }
+
   async function withProtectionWarnings<L extends { id: string }>(links: L[]) {
     if (!env.protectedPaymentsEnabled || !c.protectedOrders) return links;
     const orders = await c.protectedOrders.listByLinks(links.map((l) => l.id));
@@ -121,7 +143,9 @@ export function linkRoutes(c: Container, strictRateLimit: MiddlewareHandler): Ho
   }
 
   app.get("/", auth, async (ctx) => {
-    const links = await withProtectionWarnings(await c.service.listLinks(ctx.get("seller").id));
+    const links = await withProtectionWarnings(
+      await withProtection(await c.service.listLinks(ctx.get("seller").id), "seller"),
+    );
     if (!env.refundsEnabled) return ctx.json({ links });
     const withRefunds = await Promise.all(
       links.map(async (link) =>
@@ -199,7 +223,7 @@ export function linkRoutes(c: Container, strictRateLimit: MiddlewareHandler): Ho
     const result = await c.service.getLink(ctx.req.param("id"), { logger: getLogger(ctx) });
     if (!result) return ctx.json({ error: "not_found" }, 404);
     return ctx.json({
-      link: toCheckoutView(result.link),
+      link: { ...toCheckoutView(result.link), protection: (await withProtection([result.link], "public"))[0]!.protection },
       request: result.request,
       // The checkout reads the path-payment switch from here, never from its
       // own env (issue 8.30).
@@ -476,7 +500,7 @@ export function linkRoutes(c: Container, strictRateLimit: MiddlewareHandler): Ho
         refundSummary: linkRefundSummary(payments, refunds),
       };
     })();
-    const [link] = await withProtectionWarnings([result.link]);
+    const [link] = await withProtectionWarnings(await withProtection([result.link], "seller"));
     return ctx.json({
       link,
       request: result.request,

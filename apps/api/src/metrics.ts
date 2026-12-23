@@ -232,6 +232,12 @@ const refundSubmissionsTotal = registry.counter(
   ["outcome"], // submitted | replayed | unknown | invalid_xdr | mismatch | expired | rejected
 );
 
+const protectedSubmissionsTotal = registry.counter(
+  "protected_submissions_total",
+  "Signed quay-protect calls relayed, by action and outcome.",
+  ["action", "outcome"], // pending | try_again | rejected | unreachable
+);
+
 const webhookAttemptsTotal = registry.counter(
   "webhook_attempts_total",
   "Webhook delivery attempts (each retry counts separately) by result.",
@@ -356,6 +362,7 @@ export const metrics = {
   linkStatusTransitionsTotal,
   walletSubmissionsTotal,
   refundSubmissionsTotal,
+  protectedSubmissionsTotal,
   webhookAttemptsTotal,
   anchorCallsTotal,
   watcherTickDurationSeconds,

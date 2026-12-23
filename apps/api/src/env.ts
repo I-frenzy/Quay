@@ -1,3 +1,4 @@
+import { StrKey } from "@stellar/stellar-sdk";
 import { readFileSync, existsSync, statSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -231,6 +232,22 @@ function resolveHomeDomain(): string {
   return `localhost:${num("API_PORT", 8787)}`;
 }
 
+/** A typo must not silently mean off on one deployment and on in another (4.85). */
+export function parseProtectedPaymentsEnabled(raw: string | undefined): boolean {
+  if (raw === undefined || raw === "" || raw === "0" || raw === "false") return false;
+  if (raw === "1" || raw === "true") return true;
+  throw new Error(`PROTECTED_PAYMENTS_ENABLED must be "true", "1", "false" or "0", got "${raw}"`);
+}
+
+/** Checked only when the flag is on, so a half-configured deployment still boots with it off. */
+export function parseProtectContractId(raw: string | undefined, enabled: boolean): string | undefined {
+  const value = raw?.trim() || undefined;
+  if (enabled && (!value || !StrKey.isValidContract(value))) {
+    throw new Error("PROTECT_CONTRACT_ID must be a contract address (C...) when PROTECTED_PAYMENTS_ENABLED is on");
+  }
+  return value;
+}
+
 export const env = {
   network,
   // JSON-line log verbosity. trace|debug|info|warn|error|fatal, default "info".
@@ -422,13 +439,15 @@ export const env = {
   // this is on; the fields never change readiness `ok`.
   // The quay-protect contract the event watcher follows, how often it polls,
   // and the Soroban RPC it reads from (testnet has a public default).
-  protectContractId: process.env.PROTECT_CONTRACT_ID?.trim() || undefined,
+  protectContractId: parseProtectContractId(
+    process.env.PROTECT_CONTRACT_ID,
+    parseProtectedPaymentsEnabled(process.env.PROTECTED_PAYMENTS_ENABLED),
+  ),
   protectPollMs: num("PROTECT_POLL_MS", 6000),
   // How long before a held order's accept deadline the seller is warned (4.92).
   protectAcceptWarningSecs: num("PROTECT_ACCEPT_WARNING_SECS", 21_600),
   sorobanRpcUrl: process.env.SOROBAN_RPC_URL?.trim() || undefined,
-  protectedPaymentsEnabled:
-    process.env.PROTECTED_PAYMENTS_ENABLED === "1" || process.env.PROTECTED_PAYMENTS_ENABLED === "true",
+  protectedPaymentsEnabled: parseProtectedPaymentsEnabled(process.env.PROTECTED_PAYMENTS_ENABLED),
   // Which assets a buyer may pay a link with through a path payment (issue
   // 4.64): a comma-separated allowlist such as "native,EURC:GDHU...". Unset
   // means native (XLM) alone, so no asset is offered that nobody chose to

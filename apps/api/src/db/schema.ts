@@ -54,6 +54,9 @@ export const links = sqliteTable("links", {
   offrampFeeSource: text("offramp_fee_source"), // "anchor" | "estimated"
   offrampNetTargetAmount: text("offramp_net_target_amount"),
   expiresAt: integer("expires_at"),
+  /** Both set for a link paid through quay-protect (1.18), both null otherwise. */
+  protectAcceptSecs: integer("protect_accept_secs"),
+  protectReleaseSecs: integer("protect_release_secs"),
   /** Set to 1 for rows created by the demo seed script. Shown as a badge in the
    *  dashboard and cleaned up by `pnpm demo:reset` / POST /demo/reset. */
   isDemo: integer("is_demo", { mode: "boolean" }).notNull().default(false),

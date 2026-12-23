@@ -126,6 +126,10 @@ function rowToLink(row: LinkRow): PaymentLink {
     offrampFeeSource: row.offrampFeeSource ?? null,
     offrampNetTargetAmount: row.offrampNetTargetAmount ?? null,
     expiresAt: row.expiresAt ?? null,
+    protection:
+      row.protectAcceptSecs != null && row.protectReleaseSecs != null
+        ? { acceptSecs: row.protectAcceptSecs, releaseSecs: row.protectReleaseSecs }
+        : null,
     isDemo: row.isDemo ?? false,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -163,6 +167,8 @@ export class DrizzleLinkRepository implements LinkRepository {
       offrampFeeSource: null,
       offrampNetTargetAmount: null,
       expiresAt: input.expiresAt,
+      protectAcceptSecs: input.protection?.acceptSecs ?? null,
+      protectReleaseSecs: input.protection?.releaseSecs ?? null,
       isDemo: input.isDemo ?? false,
       createdAt: now,
       updatedAt: now,
@@ -822,6 +828,19 @@ export class DrizzleProtectedPreparedTxRepository implements ProtectedPreparedTx
       .orderBy(desc(protectedPreparedTxs.createdAt))
       .limit(1);
     return (rows[0] as ProtectedPreparedTx | undefined) ?? null;
+  }
+
+  async claimSubmission(id: string, txHash: string): Promise<boolean> {
+    const rows = await this.db
+      .update(protectedPreparedTxs)
+      .set({ submittedTxHash: txHash })
+      .where(and(eq(protectedPreparedTxs.id, id), isNull(protectedPreparedTxs.submittedTxHash)))
+      .returning({ id: protectedPreparedTxs.id });
+    return rows.length > 0;
+  }
+
+  async releaseSubmission(id: string): Promise<void> {
+    await this.db.update(protectedPreparedTxs).set({ submittedTxHash: null }).where(eq(protectedPreparedTxs.id, id));
   }
 
   async setSubmitted(id: string, txHash: string): Promise<void> {

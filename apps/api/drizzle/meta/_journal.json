@@ -113,6 +113,13 @@
       "when": 1798043829631,
       "tag": "0015_cheerful_shooting_star",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1798051423424,
+      "tag": "0016_open_yellowjacket",
+      "breakpoints": true
     }
   ]
 }

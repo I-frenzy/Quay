@@ -1,3 +1,8 @@
+import { createProtectConfigSource, ProtectClient } from "@checkout/soroban";
+import { preflightProtectedPay } from "@checkout/stellar";
+import { Asset } from "@stellar/stellar-sdk";
+import { ProtectConfigReader } from "./protect-config";
+import { ProtectedPaymentService } from "./protected-payment-service";
 import { sweepAcceptDeadlines } from "./protected-deadline-warning";
 import { sendPendingOrderWebhooks } from "./protected-webhooks";
 import { generateProtectedReport } from "./protected-reconciliation";
@@ -152,6 +157,9 @@ export interface Container {
   protectedOrders?: ProtectedOrderRepository;
   /** Transactions prepared for wallets to sign (4.76). */
   protectedPreparedTxs?: ProtectedPreparedTxRepository;
+  /** Both null unless protected payments are on. */
+  protectConfig?: ProtectConfigReader | null;
+  protectedPayments?: ProtectedPaymentService | null;
   /** The contract-event watcher (4.73); absent unless protected payments are configured. */
   protectWatcher?: ProtectWatcher | null;
   /** The public seller record (4.81); absent unless protected payments are configured. */
@@ -410,6 +418,23 @@ export async function createContainer(): Promise<Container> {
   const sellerProfileRepo = await createSellerProfile(realAnchors, db, logger);
   const anchorDomain = defaultAnchor?.record.homeDomain ?? null;
 
+  // Protected payments (4.76 - 4.87). One RPC client for reading, preparing and relaying.
+  const protect = (() => {
+    const contractId = env.protectContractId;
+    if (!env.protectedPaymentsEnabled || !contractId) return null;
+    const rpcUrl = resolveSorobanRpcUrl(env.network, env.sorobanRpcUrl);
+    const rpc = createSorobanRpc({ url: rpcUrl });
+    const usdc = new Asset("USDC", env.usdcIssuer).contractId(stellar.networkPassphrase);
+    const config = new ProtectConfigReader({
+      contractId,
+      usdc,
+      read: createProtectConfigSource({ contractId, networkPassphrase: stellar.networkPassphrase, rpcUrl }),
+      onError: (event, detail) => logger.error({ event, detail }, "protected payments unavailable"),
+    });
+    void config.get();
+    return { rpc, config, contractId, client: new ProtectClient({ contractId, usdc, rpc, networkPassphrase: stellar.networkPassphrase }) };
+  })();
+
   const service = new LinkService({
     links: linksRepo,
     sellers: sellersRepo,
@@ -425,6 +450,7 @@ export async function createContainer(): Promise<Container> {
     anchorDomain: defaultAnchor?.record.homeDomain,
     ...(anchorRegistry ? { anchors: anchorRegistry } : {}),
     correlation: env.correlation,
+    ...(protect ? { protectConfig: protect.config, protectedOrders: protectedOrdersRepo } : {}),
     interactiveTimeoutMs: env.offrampInteractiveTimeoutMs,
     logger,
     // sessionExpiry is async: comparing the bare Promise to null was always true,
@@ -626,6 +652,18 @@ export async function createContainer(): Promise<Container> {
     refunds: refundsRepo,
     protectedOrders: protectedOrdersRepo,
     protectedPreparedTxs: protectedPreparedRepo,
+    protectConfig: protect?.config ?? null,
+    protectedPayments: protect
+      ? new ProtectedPaymentService({
+          links: linksRepo,
+          orders: protectedOrdersRepo,
+          prepared: protectedPreparedRepo,
+          client: protect.client,
+          preflight: (input) => preflightProtectedPay(protect.rpc, input),
+          send: (tx) => countRpcError("sendTransaction", protect.rpc.sendTransaction(tx)),
+          networkPassphrase: stellar.networkPassphrase,
+        })
+      : null,
     protectWatcher,
     async protectGauges() {
       const contractId = env.protectContractId;

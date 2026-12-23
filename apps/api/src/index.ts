@@ -27,6 +27,8 @@ import { buildAuthMiddleware, apiKeyRateLimitKey } from "./middleware/auth";
 import { installErrorHandler } from "./error-handler";
 import { startRefundPoller } from "./worker/watcher-loop";
 import { sellerRoutes } from "./routes/sellers";
+import { protectedRoutes } from "./routes/protected";
+import { protectedConfigRoutes } from "./routes/protected-config";
 import { sellerRecordLimit } from "./middleware/protect-rate-limit";
 import { startProtectWatcher } from "./worker/protect-watcher";
 import { buildReadyPayload } from "./ready";
@@ -174,6 +176,8 @@ async function main(): Promise<void> {
   });
 
   app.route("/links", linkRoutes(container, strictRateLimit));
+  app.route("/links", protectedRoutes(container, strictRateLimit));
+  app.route("/protected", protectedConfigRoutes(container));
   // Invoices (issue 4.67). Dark behind INVOICES_ENABLED: every route answers 501 until it is on.
   if (container.invoices) {
     app.route(

@@ -950,6 +950,10 @@ export interface ProtectedPreparedTxRepository {
   /** The newest transaction prepared for this order and action. */
   findByOrderId(orderId: string, action: ProtectedPreparedTx["action"]): Promise<ProtectedPreparedTx | null>;
   setSubmitted(id: string, txHash: string): Promise<void>;
+  /** Records `txHash` only while nothing is recorded; false when another submit got there first. */
+  claimSubmission(id: string, txHash: string): Promise<boolean>;
+  /** Forgets a claim after the network refused the send, so it can be tried again. */
+  releaseSubmission(id: string): Promise<void>;
 }
 
 /**
