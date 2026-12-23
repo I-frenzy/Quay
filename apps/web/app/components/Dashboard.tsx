@@ -33,6 +33,7 @@ import CashOutView from "./dashboard/CashOutView";
 import { INVOICES_ENABLED, OFFRAMP_CURRENCY, OFFRAMP_ENABLED, OFFRAMP_IS_MOCK, REFUNDS_ENABLED } from "./dashboard/config";
 import CreateLinkSheet, { type NewLink } from "./dashboard/CreateLinkSheet";
 import AcceptSheet from "./AcceptSheet";
+import ProtectedRefundSheet from "./ProtectedRefundSheet";
 import { protectionOf } from "../../lib/protected-actions";
 import { protectedPaymentsEnabled } from "../../lib/protected-payments";
 import DevelopersView from "./dashboard/DevelopersView";
@@ -89,6 +90,7 @@ export default function Dashboard() {
   // Which link has the refund sheet open (issue 5.44).
   const [refundLinkId, setRefundLinkId] = useState<string | null>(null);
   const [acceptLinkId, setAcceptLinkId] = useState<string | null>(null);
+  const [heldRefund, setHeldRefund] = useState<{ linkId: string; orderId: string } | null>(null);
 
   const [view, setView] = useState<View>("home");
   // The Developers area is mounted the first time it is opened and kept after,
@@ -395,6 +397,8 @@ export default function Dashboard() {
   const cashOutLink = cashOutLinkId ? (links.find((l) => l.id === cashOutLinkId) ?? null) : null;
   const acceptLink = acceptLinkId ? (links.find((l) => l.id === acceptLinkId) ?? null) : null;
   const acceptProtection = acceptLink ? protectionOf(acceptLink) : null;
+  const heldRefundLink = heldRefund ? (links.find((l) => l.id === heldRefund.linkId) ?? null) : null;
+  const heldRefundProtection = heldRefundLink ? protectionOf(heldRefundLink) : null;
   const refundLink = refundLinkId ? (links.find((l) => l.id === refundLinkId) ?? null) : null;
 
   // Real anchor and not yet verified: never let the seller submit a cash-out
@@ -418,6 +422,9 @@ export default function Dashboard() {
     onPendingTransfer: (id: string) => setPendingTransferLinkId(id),
     onRefund: REFUNDS_ENABLED ? (id: string) => setRefundLinkId(id) : undefined,
     onAccept: protectedPaymentsEnabled() ? (id: string) => setAcceptLinkId(id) : undefined,
+    onProtectedRefund: protectedPaymentsEnabled()
+      ? (linkId: string, orderId: string) => setHeldRefund({ linkId, orderId })
+      : undefined,
     cashOutBlocked,
     anchorAuth,
     now,
@@ -520,6 +527,18 @@ export default function Dashboard() {
           protection={acceptProtection}
           onClose={() => {
             setAcceptLinkId(null);
+            void refresh();
+          }}
+        />
+      )}
+      {heldRefund && heldRefundLink && heldRefundProtection && (
+        <ProtectedRefundSheet
+          linkId={heldRefundLink.id}
+          seller={heldRefundLink.destination}
+          orderId={heldRefund.orderId}
+          protection={heldRefundProtection}
+          onClose={() => {
+            setHeldRefund(null);
             void refresh();
           }}
         />
