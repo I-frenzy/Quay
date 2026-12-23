@@ -25,7 +25,7 @@ export interface ProtectWatcherDeps {
   /** The contract's token; events do not carry it. */
   asset: AssetRef;
   /** Called when a new event is stored for a seller (the record cache, 4.82). */
-  onNewEvent?: (seller: string) => void;
+  onNewEvent?: (seller: string, kind: ProtectEvent["kind"]) => void;
   /** Work done once per tick after the events are in, such as webhooks. */
   afterTick?: ReadonlyArray<() => Promise<void>>;
   logger?: Logger;
@@ -97,7 +97,7 @@ export class ProtectWatcher {
     // event and acting on it cannot leave the order unlinked for good.
     const linkId = next.linkId ?? (event.kind === "paid" ? await this.match(event) : null);
     // After matching: the record counts only orders that belong to a link.
-    if (isNew) this.deps.onNewEvent?.(event.seller);
+    if (isNew) this.deps.onNewEvent?.(event.seller, event.kind);
     if (!linkId || (await orders.isDuplicate(event.orderId))) return;
     await this.deps.linkService.applyProtectedTransition({ ...next, linkId }, event);
   }

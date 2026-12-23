@@ -189,6 +189,26 @@ export interface Container {
    *  protected payments are off. Lag never fails readiness. Optional so
    *  partial test containers stay valid until the 4.73 watcher lands. */
   getProtectWatcherMetrics?(): ProtectWatcherMetrics | null;
+  /** Values for the protected gauges on GET /metrics (4.91). Null when off. */
+  protectGauges?(): Promise<ProtectGauges | null>;
+}
+
+export interface ProtectGauges {
+  byState: Record<"held" | "accepted" | "refunded" | "reclaimed" | "released", number>;
+  heldPastDeadline: number;
+  lagSeconds: number;
+  /** Null when the RPC or the cursor could not be read. */
+  ledgerGap: number | null;
+}
+
+/** Counts a failed Soroban RPC call and passes the error on. */
+async function countRpcError<T>(method: string, call: Promise<T>): Promise<T> {
+  try {
+    return await call;
+  } catch (err) {
+    metrics.sorobanRpcErrorsTotal.inc({ method });
+    throw err;
+  }
 }
 
 /** State GET /ready reports for the protect event watcher (issue 8.39). */
@@ -470,7 +490,10 @@ export async function createContainer(): Promise<Container> {
           links: linksRepo,
           linkService: service,
           asset: { code: "USDC", issuer: env.usdcIssuer },
-          onNewEvent: (seller) => sellerRecords?.invalidate(seller),
+          onNewEvent: (seller, kind) => {
+            metrics.protectEventsIngestedTotal.inc({ kind });
+            sellerRecords?.invalidate(seller);
+          },
           afterTick: [
             () =>
               sendPendingOrderWebhooks({
@@ -503,8 +526,8 @@ export async function createContainer(): Promise<Container> {
     return {
       async pollOnce(handle: (events: ProtectEvent[]) => Promise<void>) {
         poller ??= new ProtectEventPoller<ProtectEvent>({
-          startLedger: initialStartLedger(await rpc.getHealth(), env.protectStartLedger, logger),
-          readPage: (from, limit) => readProtectEvents({ rpc, contractId, from, limit }),
+          startLedger: initialStartLedger(await countRpcError("getHealth", rpc.getHealth()), env.protectStartLedger, logger),
+          readPage: (from, limit) => countRpcError("getEvents", readProtectEvents({ rpc, contractId, from, limit })),
           cursorStore: {
             get: async () => {
               const stored = await cursors.get(contractId);
@@ -604,6 +627,29 @@ export async function createContainer(): Promise<Container> {
     protectedOrders: protectedOrdersRepo,
     protectedPreparedTxs: protectedPreparedRepo,
     protectWatcher,
+    async protectGauges() {
+      const contractId = env.protectContractId;
+      if (!env.protectedPaymentsEnabled || !contractId) return null;
+      const nowSecs = Math.floor(Date.now() / 1000);
+      const [byState, heldPastDeadline] = await Promise.all([
+        protectedOrdersRepo.countByState(),
+        protectedOrdersRepo.countHeldPastDeadline(nowSecs),
+      ]);
+      let ledgerGap: number | null = null;
+      if (!env.e2eTestMode) {
+        try {
+          const rpc = createSorobanRpc({ url: resolveSorobanRpcUrl(env.network, env.sorobanRpcUrl) });
+          const [health, stored] = await Promise.all([
+            countRpcError("getHealth", rpc.getHealth()),
+            new DrizzleContractEventCursorRepository(db).get(contractId),
+          ]);
+          if (stored) ledgerGap = Math.max(0, health.latestLedger - stored.lastLedger);
+        } catch (err) {
+          logger.warn({ err }, "protect.metrics.ledger_gap_failed");
+        }
+      }
+      return { byState, heldPastDeadline, lagSeconds: protectWatcher?.getLagSeconds() ?? 0, ledgerGap };
+    },
     sellerRecords,
     invoices: invoiceService,
     config: { network: stellar.network, horizonUrl: stellar.horizonUrl, sellerWallet, kycStatusCacheMs: env.kycStatusCacheMs },

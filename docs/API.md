@@ -264,6 +264,19 @@ prints it once (so the endpoint is never open by default, even locally).
 
 **401** — wrong or missing token: `unauthorized`
 
+**Protected payments** (gauges are filled only while `PROTECTED_PAYMENTS_ENABLED` is on with a contract
+configured; no label carries an order id, address or contract id)
+
+| Metric | Type, labels |
+| --- | --- |
+| `protected_orders` | gauge, `state` |
+| `protected_orders_held_past_deadline` | gauge |
+| `protect_event_lag_seconds` | gauge: seconds since the watcher was last caught up |
+| `protect_rpc_latest_ledger_gap` | gauge: RPC latest ledger minus the stored cursor |
+| `protected_orders_drift` | gauge, set by the daily reconciliation |
+| `protect_events_ingested_total` | counter, `kind` |
+| `soroban_rpc_errors_total` | counter, `method` |
+
 **Counters**
 | Metric | Labels |
 | --- | --- |

@@ -967,6 +967,9 @@ export interface ProtectedOrderRepository {
   ): Promise<ProtectedOrder[]>;
   /** Every order, oldest first, for reconciliation (4.83). */
   listAll(limit: number): Promise<ProtectedOrder[]>;
+  countByState(): Promise<Record<ProtectedOrderState, number>>;
+  /** Held orders whose accept deadline is before `nowSecs`. */
+  countHeldPastDeadline(nowSecs: number): Promise<number>;
   /** Orders the contract still holds money for. */
   listOpen(): Promise<ProtectedOrder[]>;
   /**

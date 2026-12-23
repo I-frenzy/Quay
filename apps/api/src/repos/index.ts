@@ -633,6 +633,24 @@ export class DrizzleProtectedOrderRepository implements ProtectedOrderRepository
     return rows.map(rowToProtectedOrder);
   }
 
+  async countByState(): Promise<Record<ProtectedOrder["state"], number>> {
+    const rows = await this.db
+      .select({ state: protectedOrders.state, n: sql<number>`count(*)` })
+      .from(protectedOrders)
+      .groupBy(protectedOrders.state);
+    const counts = { held: 0, accepted: 0, refunded: 0, reclaimed: 0, released: 0 };
+    for (const row of rows) counts[row.state as ProtectedOrder["state"]] = Number(row.n);
+    return counts;
+  }
+
+  async countHeldPastDeadline(nowSecs: number): Promise<number> {
+    const [row] = await this.db
+      .select({ n: sql<number>`count(*)` })
+      .from(protectedOrders)
+      .where(and(eq(protectedOrders.state, "held"), lt(protectedOrders.acceptDeadline, nowSecs)));
+    return Number(row?.n ?? 0);
+  }
+
   async listOpen(): Promise<ProtectedOrder[]> {
     const rows = await this.db
       .select()
