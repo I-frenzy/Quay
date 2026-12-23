@@ -18,6 +18,12 @@ export interface LinkWithRequest {
   request: PaymentRequest;
   /** Paying in any asset (issue 8.30). Optional so older API responses still parse. */
   pay?: { pathPayments: boolean; maxSlippageBps: number };
+  /** Protected-payment metadata and seller record counts (issues 4.75 / 4.81). */
+  protection?: {
+    enabled?: boolean;
+    sellerRecord?: { paid: number; refunded: number; reclaimed: number } | null;
+  } | null;
+  sellerRecord?: { paid: number; refunded: number; reclaimed: number } | null;
 }
 
 /** A link row from `GET /links`; paid rows carry refund totals when refunds are on. */
@@ -73,6 +79,33 @@ export interface OfframpRequirements {
 }
 
 /** A webhook delivery record for timeline display. */
+/** `protection` on a link response (4.75). Times are epoch ms. */
+export interface ProtectionView {
+  contractId: string;
+  cap: string | null;
+  acceptSecs: number;
+  releaseSecs: number;
+  orders: {
+    orderId: string;
+    state: "held" | "accepted" | "refunded" | "reclaimed" | "released";
+    amount: string;
+    remaining: string;
+    /** Seller responses only: the public link never ties a wallet to a purchase. */
+    buyer?: string;
+    acceptDeadline: number;
+    releaseAt: number | null;
+    duplicate: boolean;
+  }[];
+}
+
+export interface ProtectedPrepared {
+  preparedId: string;
+  orderId: string;
+  xdr: string;
+  networkPassphrase: string;
+  expiresAt: number;
+}
+
 export interface WebhookDelivery {
   webhookId: string;
   linkId: string;
@@ -764,7 +797,47 @@ export interface HealthResponse {
   usdcTrustline: UsdcTrustlineStatus;
 }
 
+/** The public seller record, `GET /sellers/:address/record` (4.81). */
+export type SellerRecordKind = "paid" | "accepted" | "refunded" | "reclaimed" | "released";
+
+export interface SellerRecordEntry {
+  eventId: string;
+  orderId: string;
+  txHash: string;
+  ledger: number;
+  /** ISO 8601 ledger close time. */
+  closedAt: string;
+}
+
+export interface PublicSellerRecord {
+  seller: string;
+  network: string;
+  contractId: string;
+  audited: boolean;
+  counts: Record<SellerRecordKind, number>;
+  firstSeenAt: string | null;
+  lastSeenAt: string | null;
+  recent: Record<SellerRecordKind, SellerRecordEntry[]>;
+  method: string;
+}
+
 export const api = {
+  prepareAccept: (id: string, orderId: string) =>
+    http<ProtectedPrepared>(`/links/${id}/protected/accept`, { method: "POST", body: JSON.stringify({ orderId }) }),
+  submitProtected: (id: string, preparedId: string, signedXdr: string) =>
+    http<{ txHash: string; status: "pending" }>(`/links/${id}/protected/submit`, {
+      method: "POST",
+      body: JSON.stringify({ preparedId, signedXdr }),
+    }),
+
+  getSellerRecord: (address: string) =>
+    http<PublicSellerRecord>(`/sellers/${encodeURIComponent(address)}/record`),
+
+  getSellerRecordPage: (address: string, kind: SellerRecordKind, before?: string) =>
+    http<{ events: SellerRecordEntry[]; nextBefore: string | null }>(
+      `/sellers/${encodeURIComponent(address)}/record/${kind}?limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}`,
+    ),
+
   createLink: (input: CreateLinkInput, idempotencyKey?: string) =>
     http<LinkWithRequest>("/links", { method: "POST", body: JSON.stringify(input), idempotencyKey }),
 
